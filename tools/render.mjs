@@ -1,6 +1,7 @@
-// Builds this profile from the live site, so it follows jevtic.dev by itself: the texts of the README, and a
-// picture of the tree and the name. The picture has no background, so it stands on the page of GitHub in every
-// theme. It is recorded layer by layer through a local proxy and put back together as animated SVGs.
+// Builds this profile from the live site, so it follows jevtic.dev by itself: the texts of the README, a picture
+// of the tree and the name, and one of the roots that grow down beside the text. The pictures have no background,
+// so they stand on the page of GitHub in every theme. Tree and name are recorded layer by layer through a local
+// proxy and put back together as animated SVGs, the roots are drawn as vectors (roots.mjs).
 // Runs in a Playwright container, see .github/workflows.
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -8,6 +9,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadSakura, paint, planFor, trunkOf } from './roots.mjs';
 
 const ORIGIN = process.env.SITE ?? 'https://jevtic.dev';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -18,8 +20,8 @@ const PORT = 8098;
 // Colours that are not in the recorded layers. The wood is lighter than on the site: there it stands before a
 // night sky of its own, here before the dark grey of GitHub.
 const THEMES = {
-  dark: { petal: '#b4b6ff', ground: '#3d3a86', wood: [74, 62, 170] },
-  light: { petal: '#9290fb', ground: '#c9ccfd', wood: [35, 24, 92] },
+  dark: { petal: '#b4b6ff', core: '#644ef8', ground: '#5b52c4', wood: [74, 62, 170], rim: [138, 130, 250] },
+  light: { petal: '#9290fb', core: '#5c3df1', ground: '#b3b5f5', wood: [35, 24, 92], rim: [134, 122, 244] },
 };
 
 // Trees of their own, whose whole crown fits into the picture. The site shows a larger one that runs over the
@@ -27,17 +29,18 @@ const THEMES = {
 const PI = Math.PI;
 const DEVICES = [
   {
-    name: 'wide', width: 830, height: 380, scale: 2, mobile: false, nameSize: 108, petals: 11, petalSize: [0.36, 0.5],
-    scene: { width: 1400, height: 640, unit: 1.2, seed: 375, cluster: 1, maxFlowers: 12000, swayAmp: 1, keepOut: { x: 0.66, y: 0.7 }, trunk: { x: 0.77, length: 0.36, width: 70, lean: 0.1, wobble: 0.05, jitter: 0.03 } },
+    name: 'wide', width: 830, height: 380, soil: 92, scale: 2, mobile: false, nameSize: 108, petals: 11, petalSize: [0.36, 0.5],
+    scene: { width: 1400, height: 640, unit: 1.2, seed: 671, cluster: 1, maxFlowers: 12000, swayAmp: 1, keepOut: { x: 0.66, y: 0.68 }, trunk: { x: 0.8, length: 0.36, width: 78, lean: 0.2, wobble: 0.07, jitter: 0.04 } },
     limbs: [
-      { angle: -PI + 0.62, length: 188, width: 34, delay: 0, side: -1 },
-      { angle: -PI + 1.05, length: 160, width: 28, delay: 0.04, side: -1, dx: 3, dy: -8 },
-      { angle: -PI / 2 + 0.1, length: 132, width: 28, delay: 0, side: 1, dy: -2.8 },
-      { angle: -0.72, length: 140, width: 27, delay: 0.05, side: 1 },
+      { angle: -PI + 0.5, length: 261, width: 40, delay: 0, side: -1 },
+      { angle: -PI + 1, length: 193.5, width: 30, delay: 0.04, side: -1, dx: 3, dy: -8 },
+      { angle: -PI / 2 + 0.05, length: 148.5, width: 28, delay: 0, side: 1, dy: -2.8 },
+      { angle: -0.7, length: 112.5, width: 25, delay: 0.05, side: 1 },
     ],
   },
   {
-    name: 'phone', width: 390, height: 320, scale: 2, mobile: true, nameSize: 63, petals: 7, petalSize: [0.36, 0.48],
+    // All of the roots are in this one picture: on a phone there is no room for them beside the text.
+    name: 'phone', width: 390, height: 320, soil: 250, scale: 2, mobile: true, nameSize: 63, petals: 7, petalSize: [0.36, 0.48],
     scene: { width: 780, height: 640, unit: 1.2, seed: 200, cluster: 1, maxFlowers: 12000, swayAmp: 1, keepOut: { x: 0.68, y: 0.6 }, trunk: { x: 0.8, length: 0.4, width: 62, lean: 0.2, wobble: 0.04, jitter: 0.02 } },
     limbs: [
       { angle: -PI + 0.62, length: 152, width: 31, delay: 0, side: -1 },
@@ -47,6 +50,12 @@ const DEVICES = [
     ],
   },
 ];
+
+// The picture of the roots takes this share of the width, and GitHub keeps this distance between it and the text.
+const ROOTS_SHARE = 0.36;
+const ROOTS_GAP = 20;
+// The column of a README on a wide screen, for which the side roots are planned to end beside the headings.
+const COLUMN = 846;
 
 const profileCss = `
 html, body, .hero, .scene { background: none !important; }
@@ -80,14 +89,17 @@ function readme() {
   const mail = one(page, /href="mailto:([^"]+)"/);
   if (!lead.length || !projects.length || !notes.length) throw new Error('The site no longer looks like expected: texts are missing.');
   const image = (name) => `assets/${name}.svg`;
-  return `<p><a href="https://jevtic.dev">
-  <picture>
-${DEVICES.toReversed().flatMap(({ name }) => ['reduced', 'full'].flatMap((motion) => ['light', 'dark'].map((theme) => {
-    const media = [name === 'phone' && '(max-width: 600px)', motion === 'reduced' && '(prefers-reduced-motion: reduce)', `(prefers-color-scheme: ${theme})`].filter(Boolean).join(' and ');
+  const picture = (names, img) => `  <picture>
+${names.flatMap(({ name, phone }) => ['reduced', 'full'].flatMap((motion) => ['light', 'dark'].map((theme) => {
+    const media = [phone && '(max-width: 600px)', motion === 'reduced' && '(prefers-reduced-motion: reduce)', `(prefers-color-scheme: ${theme})`].filter(Boolean).join(' and ');
     return `    <source media="${media}" srcset="${image(`${name}-${theme}${motion === 'reduced' ? '-still' : ''}`)}">`;
   }))).join('\n')}
-    <img src="${image('wide-dark')}" width="100%" alt="Leon Jevtić, beside a cherry tree in violet blue bloom">
-  </picture>
+    <img src="${image(`${names.at(-1).name}-dark`)}" ${img}>
+  </picture>`;
+  return `<p><a href="https://jevtic.dev">
+${picture([{ name: 'phone', phone: true }, { name: 'wide' }], 'width="100%" align="top" alt="Leon Jevtić, beside a cherry tree in violet blue bloom, its roots growing down along the text"')}
+${picture([{ name: 'roots' }], `width="${ROOTS_SHARE * 100}%" align="right" alt=""`).replace('<picture>', `<picture>
+    <source media="(max-width: 600px)" srcset="${image('none')}">`)}
 </a></p>
 
 ${lead.join('\n\n')}
@@ -106,7 +118,7 @@ ${notes.map(([title, body]) => `### ${title}\n\n${paragraphs(body).map((text) =>
 const text = readme();
 
 // The page names its asset folder by a hash of everything in it, so this covers text, code, styles and fonts.
-const source = createHash('sha256').update(page).update(readFileSync(fileURLToPath(import.meta.url), 'utf8').replaceAll('\r\n', '\n')).digest('hex');
+const source = createHash('sha256').update(page).update(['render.mjs', 'roots.mjs'].map((file) => readFileSync(join(ROOT, 'tools', file), 'utf8').replaceAll('\r\n', '\n')).join('')).digest('hex');
 const sourceFile = join(ASSETS, 'source.sha');
 if (!FORCE && existsSync(sourceFile) && readFileSync(sourceFile, 'utf8').trim() === source) {
   console.log('The site has not changed, nothing to do.');
@@ -151,6 +163,43 @@ process.env.CHROME ??= findChrome();
 const { launch, sleep } = await import('./cdp.mjs');
 const browser = await launch({ port: 9347, flags: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 
+// Where the headings of the README stand, next to the roots: measured in a column as wide as on GitHub.
+async function measure() {
+  const blocks = text.slice(text.indexOf('</p>') + 4).trim().split(/\n{2,}/).map((block) => (block.startsWith('### ') ? `<h3>${block.slice(4)}</h3>` : `<p>${block}</p>`)).join('');
+  const html = blocks.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+  await browser.size(1280, 900, 1, false);
+  await browser.go('data:text/html,<!doctype html><title>README</title>');
+  return browser.js(`(() => {
+    document.body.innerHTML = ${JSON.stringify(`<style>body{margin:0}main{display:flow-root;width:${COLUMN * (1 - ROOTS_SHARE) - ROOTS_GAP}px;font:14px/1.5 "Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}p{margin:0 0 16px}h3{margin:24px 0 16px;font-size:1.25em;line-height:1.25}sub{font-size:75%;line-height:0}</style><main>${html}</main>`)};
+    const middle = (element) => { const box = element.getClientRects()[0]; return box.top + Math.min(box.height, 21) / 2; };
+    const marks = [document.querySelector('p'), ...document.querySelectorAll('p > strong:first-child'), [...document.querySelectorAll('h3')].at(-1)];
+    return { headings: marks.map(middle), height: document.querySelector('main').offsetHeight };
+  })()`);
+}
+
+const sakura = await loadSakura(ORIGIN, one(page, /(\/assets\/\w+\/)/));
+const [WIDE, PHONE] = DEVICES;
+const PAGE_GAP = 16;
+
+// Beside the text, the roots start at this height and reach down almost as far as the text does.
+async function planRoots() {
+  const { headings, height } = await measure();
+  const scale = WIDE.width / COLUMN;
+  const left = WIDE.width * (1 - ROOTS_SHARE);
+  const depth = Math.round(WIDE.soil + (PAGE_GAP + height - 24) * scale);
+  const wide = planFor(sakura, {
+    width: WIDE.width, depth, trunk: trunkOf(sakura, WIDE), seed: 7, textRight: left,
+    anchors: headings.map((y) => ({ x: left + 24, y: WIDE.soil + (PAGE_GAP + y) * scale })),
+    room: (p) => p.x > (p.y < WIDE.soil - 3 ? 4 : left + 4) && p.x < WIDE.width - 3 && p.y < depth - 3,
+  });
+  const phone = planFor(sakura, {
+    width: PHONE.width, depth: PHONE.soil, trunk: trunkOf(sakura, PHONE), seed: 7, textRight: 0,
+    anchors: [{ x: 128, y: 132 }, { x: 52, y: 214 }],
+    room: (p) => p.x > 4 && p.x < PHONE.width - 3 && p.y < PHONE.soil - 3,
+  });
+  return { wide, phone, left, depth };
+}
+
 async function record(device, theme) {
   recording = { device, theme };
   const { width, height, scale, mobile } = device;
@@ -171,7 +220,7 @@ async function record(device, theme) {
   const tree = await take('tree', 88);
   const name = await take('name', 92);
 
-  // Where the trunk stands, read from the layer itself.
+  // Where the trunk stands, read from the layer itself: the point the tree grows from.
   const scan = await browser.js(`(async () => {
     const load = async (b64) => { const img = new Image(); img.src = 'data:image/webp;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); return x; };
     const t = await load(${JSON.stringify(tree)});
@@ -186,7 +235,7 @@ async function record(device, theme) {
     return { trunk: [(best[0] + best[1]) / 2, row], trunkWidth: best[1] - best[0] };
   })()`);
   if (scan.trunkWidth < 20) throw new Error(`${device.name} ${theme}: layers look wrong: ${JSON.stringify(scan)}`);
-  return { ...scan, tree, name, ...THEMES[theme], W: width * scale, H: height * scale };
+  return { ...scan, tree, name, ...THEMES[theme], W: width * scale, H: height * scale, soil: device.soil * scale, scale, base: trunkOf(sakura, device) };
 }
 
 // ---------- Putting it back together ----------
@@ -227,38 +276,66 @@ function petals({ W, H, trunk }, count, sizes) {
   return { css: css.join(''), groups: groups.join('') };
 }
 
-// A calm line for the tree to stand on, with a few petals that have already fallen.
-function ground({ W, H, trunk, ground: color }) {
+// The edge of the ground, gently uneven like on the site, with a few petals that have already fallen.
+function ground({ W, H, scale, base, trunk, ground: color }) {
   const rng = randomFrom(5);
-  const y = H - 5;
+  const [from, to] = [base.x - base.width / 2, base.x + base.width / 2].map((x) => x * scale);
+  const heights = Array.from({ length: Math.ceil(W / 80) + 1 }, (_, i) => [Math.min(Math.max(i * 80, 3), W - 3), H + rng.uniform(-5, 5)]);
+  const heightAt = (x) => {
+    const i = Math.max(1, heights.findIndex(([at]) => at >= x));
+    const [[x0, y0], [x1, y1]] = [heights[i - 1], heights[i]];
+    return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+  };
+  const line = (points) => `M${points.map(([x, y]) => `${x.toFixed(0)} ${y.toFixed(1)}`).join('L')}`;
+  const left = line([...heights.filter(([x]) => x < from), [from, H]]);
+  const right = line([[to, H], ...heights.filter(([x]) => x > to)]);
   const fallen = Array.from({ length: Math.round(W / 105) }, () => {
     const x = trunk[0] + rng.uniform(-1, 1) * rng.uniform(0.05, 0.6) * W;
-    return x > 20 && x < W - 20 ? `<use href="#p" transform="translate(${x.toFixed(0)} ${y - 4}) rotate(${rng.uniform(72, 108).toFixed(0)}) scale(.2 ${rng.uniform(0.3, 0.42).toFixed(2)})"/>` : '';
+    const turn = rng.uniform(72, 108).toFixed(0);
+    const flat = rng.uniform(0.3, 0.42).toFixed(2);
+    return x > 20 && x < W - 20 && (x < from - 14 || x > to + 14) ? `<use href="#p" transform="translate(${x.toFixed(0)} ${(heightAt(x) - 4).toFixed(0)}) rotate(${turn}) scale(.2 ${flat})"/>` : '';
   }).join('');
-  return { line: `<path d="M4 ${y}H${W - 4}" stroke="${color}" stroke-width="5" stroke-linecap="round"/>`, fallen };
+  return { line: `<path d="${left}${right}" fill="none" stroke="${color}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`, fallen };
 }
 
-const svg = ({ W, H }, body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Leon Jevtić, beside a cherry tree in violet blue bloom">
-<title>Leon Jevtić</title>
-${body}
+// `box` is the part of the drawing that shows: left, top, width and height.
+const svg = (box, size, title, body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.map((n) => +n.toFixed(2)).join(' ')}" width="${size[0]}" height="${size[1]}"${title ? ` role="img" aria-label="${title}"` : ''}>
+${title ? `<title>${title}</title>\n` : ''}${body}
 </svg>
 `;
+const TITLE = 'Leon Jevtić, beside a cherry tree in violet blue bloom';
 const petalDef = (art) => `<path id="p" fill="${art.petal}" d="${PETAL}"/>`;
+const bannerSvg = (art, body) => svg([0, 0, art.W, art.H + art.soil], [art.W, art.H + art.soil], TITLE, body);
 
-function stillSvg(art) {
-  const { line, fallen } = ground(art);
-  const { W, H } = art;
-  return svg(art, `<defs>${petalDef(art)}</defs>
-${line}<image width="${W}" height="${H}" href="${webp(art.tree)}"/>${fallen}<image width="${W}" height="${H}" href="${webp(art.name)}"/>`);
+// The roots under the banner. Everything of them is in the coordinates of the ground.
+function rootsOf(art, plan, top, bottom) {
+  const { shapes, flowers } = paint(sakura, plan, { ...art, glow: art.base.glow }, { top, bottom });
+  const place = `transform="translate(0 ${art.H}) scale(${art.scale})"`;
+  // They begin a little above the ground, behind the trunk of the page. Here only the part below shows.
+  const below = `<clipPath id="g"><rect y="${art.H - art.scale}" width="${art.W}" height="${art.soil + art.scale}"/></clipPath>`;
+  return { shapes: `${below}<g clip-path="url(#g)"><g ${place}>${shapes}</g></g>`, flowers: `<g ${place}>${flowers}</g>` };
 }
 
-function animatedSvg(art, count, sizes) {
+const POP = `.bloom{animation:pop .7s cubic-bezier(.34,1.5,.64,1) both}
+@keyframes pop{from{transform:scale(0) rotate(-120deg)}to{transform:none}}`;
+
+function stillSvg(art, plan) {
+  const { line, fallen } = ground(art);
+  const { shapes, flowers } = rootsOf(art, plan, 0, art.soil / art.scale);
   const { W, H } = art;
+  return bannerSvg(art, `<defs>${petalDef(art)}</defs>
+${line}${shapes}${flowers}<image width="${W}" height="${H}" href="${webp(art.tree)}"/>${fallen}<image width="${W}" height="${H}" href="${webp(art.name)}"/>`);
+}
+
+function animatedSvg(art, plan, count, sizes) {
+  const { W, H } = art;
+  const full = H + art.soil;
   const [tx, ty] = art.trunk;
   const reach = Math.round(Math.hypot(Math.max(tx, W - tx), ty) * 1.25);
   const { line, fallen } = ground(art);
+  const { shapes, flowers } = rootsOf(art, plan, 0, art.soil / art.scale);
   const { css, groups } = petals(art, count, sizes);
-  return svg(art, `<style>
+  return bannerSvg(art, `<style>
 .grow{transform-origin:${tx}px ${ty}px;animation:grow ${TREE_DONE - 0.3}s cubic-bezier(.3,.55,.35,1) .1s both}
 @keyframes grow{from{transform:scale(0)}to{transform:scale(1)}}
 .once{opacity:0;animation:once ${TREE_DONE}s steps(1,end) both}
@@ -271,29 +348,54 @@ function animatedSvg(art, count, sizes) {
 @keyframes fade{from{opacity:0}to{opacity:1}}
 .f{opacity:0}
 @keyframes t{from{transform:translateX(calc(var(--w)*-1)) rotate(-38deg)}to{transform:translateX(var(--w)) rotate(52deg)}}
+${POP}
 ${css}
 </style>
 <defs>
 <radialGradient id="s"><stop offset=".8" stop-color="#fff"/><stop offset="1" stop-color="#000"/></radialGradient>
-<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}"><rect width="${W}" height="${H}" fill="#000"/><circle class="grow" cx="${tx}" cy="${ty}" r="${reach}" fill="url(#s)"/></mask>
+<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${full}"><rect width="${W}" height="${full}" fill="#000"/><circle class="grow" cx="${tx}" cy="${ty}" r="${reach}" fill="url(#s)"/></mask>
 ${petalDef(art)}
-<image id="i" width="${W}" height="${H}" href="${webp(art.tree)}"/>
+<g id="i">${shapes}<image width="${W}" height="${H}" href="${webp(art.tree)}"/></g>
 </defs>
-${line}<g class="once" mask="url(#m)"><use href="#i"/></g><g class="after"><use href="#i"/></g><g class="land">${fallen}</g>
+${line}<g class="once" mask="url(#m)"><use href="#i"/></g><g class="after"><use href="#i"/></g>${flowers}<g class="land">${fallen}</g>
 ${groups}
 <image class="name" width="${W}" height="${H}" href="${webp(art.name)}"/>`);
+}
+
+// The roots beside the text: they come down from the banner, and a blossom opens at the end of every side root.
+function rootsSvg(theme, { wide, left, depth }, moves) {
+  const base = trunkOf(sakura, WIDE);
+  const box = [left, WIDE.soil, WIDE.width - left, depth - WIDE.soil];
+  const { shapes, flowers } = paint(sakura, wide, { ...THEMES[theme], glow: base.glow }, { top: WIDE.soil, bottom: depth });
+  const size = [box[2], box[3]].map(Math.round);
+  if (!moves) return svg(box, size, '', shapes + flowers);
+  const area = `x="${box[0]}" y="${box[1]}" width="${box[2]}" height="${box[3]}"`;
+  return svg(box, size, '', `<style>
+.grow{transform-origin:${base.x.toFixed(0)}px 0;animation:grow 5s cubic-bezier(.35,.4,.55,1) .4s both}
+@keyframes grow{from{transform:scale(0)}to{transform:scale(1)}}
+${POP}
+</style>
+<defs>
+<radialGradient id="s"><stop offset=".88" stop-color="#fff"/><stop offset="1" stop-color="#000"/></radialGradient>
+<mask id="m" maskUnits="userSpaceOnUse" ${area}><circle class="grow" cx="${base.x.toFixed(0)}" cy="0" r="${Math.round(depth * 1.18)}" fill="url(#s)"/></mask>
+</defs>
+<g mask="url(#m)">${shapes}</g>
+${flowers}`);
 }
 
 // ---------- Writing, only once everything has worked ----------
 
 const work = mkdtempSync(join(tmpdir(), 'profile-'));
 try {
-  for (const device of DEVICES) {
-    for (const theme of Object.keys(THEMES)) {
+  const plan = await planRoots();
+  for (const theme of Object.keys(THEMES)) {
+    for (const device of DEVICES) {
       const art = await record(device, theme);
-      writeFileSync(join(work, `${device.name}-${theme}.svg`), animatedSvg(art, device.petals, device.petalSize));
-      writeFileSync(join(work, `${device.name}-${theme}-still.svg`), stillSvg(art));
+      writeFileSync(join(work, `${device.name}-${theme}.svg`), animatedSvg(art, plan[device.name], device.petals, device.petalSize));
+      writeFileSync(join(work, `${device.name}-${theme}-still.svg`), stillSvg(art, plan[device.name]));
     }
+    writeFileSync(join(work, `roots-${theme}.svg`), rootsSvg(theme, plan, true));
+    writeFileSync(join(work, `roots-${theme}-still.svg`), rootsSvg(theme, plan, false));
   }
 } finally {
   browser.close();
@@ -305,6 +407,8 @@ for (const file of files) {
   if (statSync(join(work, file)).size < 5000) throw new Error(`${file} is suspiciously small`);
 }
 mkdirSync(ASSETS, { recursive: true });
+// Stands in for the roots where there is no room for them.
+writeFileSync(join(ASSETS, 'none.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1" width="1000" height="1"/>\n');
 for (const file of files) {
   copyFileSync(join(work, file), join(ASSETS, file));
   console.log(file, Math.round(statSync(join(work, file)).size / 1024), 'KB');

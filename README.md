@@ -8,7 +8,15 @@
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/wide-dark-still.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/wide-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="assets/wide-dark.svg">
-    <img src="assets/wide-dark.svg" width="100%" alt="Leon Jevtić, beside a cherry tree in violet blue bloom">
+    <img src="assets/wide-dark.svg" width="100%" align="top" alt="Leon Jevtić, beside a cherry tree in violet blue bloom, its roots growing down along the text">
+  </picture>
+  <picture>
+    <source media="(max-width: 600px)" srcset="assets/none.svg">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="assets/roots-light-still.svg">
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/roots-dark-still.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/roots-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/roots-dark.svg">
+    <img src="assets/roots-dark.svg" width="36%" align="right" alt="">
   </picture>
 </a></p>
 
