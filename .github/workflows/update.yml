@@ -1,5 +1,5 @@
-# Keeps the profile images in step with jevtic.dev. Only renders when the site has changed.
-name: Update profile images
+# Keeps the profile in step with jevtic.dev, texts and pictures. Only renders when the site has changed.
+name: Update profile
 
 on:
   schedule:
@@ -25,16 +25,16 @@ jobs:
         run: |
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e FORCE="${{ inputs.force }}" \
             -v "$PWD:/repo" -w /repo --shm-size 1g \
-            mcr.microsoft.com/playwright:v1.49.1-noble node tools/render.mjs
+            mcr.microsoft.com/playwright:v1.66.1-noble node tools/render.mjs
 
       - name: Commit if anything changed
         run: |
-          git add assets
+          git add assets README.md
           if git diff --cached --quiet; then
             echo "Nothing changed."
             exit 0
           fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit -m 'Update profile images from jevtic.dev'
+          git commit -m 'Update profile from jevtic.dev'
           git push

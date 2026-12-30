@@ -1,6 +1,7 @@
-// Renders the profile images from the live site, so this profile follows jevtic.dev by itself.
-// The site is shortened on the way through a local proxy, then recorded layer by layer and put back
-// together as animated SVGs. Runs in mcr.microsoft.com/playwright:v1.49.1-noble, see .github/workflows.
+// Builds this profile from the live site, so it follows jevtic.dev by itself: the texts of the README, and a
+// picture of the tree and the name. The picture has no background, so it stands on the page of GitHub in every
+// theme. It is recorded layer by layer through a local proxy and put back together as animated SVGs.
+// Runs in a Playwright container, see .github/workflows.
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -9,167 +10,164 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ORIGIN = process.env.SITE ?? 'https://jevtic.dev';
-const ASSETS = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const ASSETS = join(ROOT, 'assets');
 const FORCE = process.env.FORCE === 'true';
-// On the site, but not here. It would need the repo, which is private.
-const LEAVE_OUT = ['Advent of Code'];
-const MAX_TEXT = 180;
 const PORT = 8098;
 
+// Colours that are not in the recorded layers. The wood is lighter than on the site: there it stands before a
+// night sky of its own, here before the dark grey of GitHub.
+const THEMES = {
+  dark: { petal: '#b4b6ff', ground: '#3d3a86', wood: [74, 62, 170] },
+  light: { petal: '#9290fb', ground: '#c9ccfd', wood: [35, 24, 92] },
+};
+
+// Trees of their own, whose whole crown fits into the picture. The site shows a larger one that runs over the
+// edges of the window. The limbs are in units of the scene, see src/sakura/tree.js of the site.
+const PI = Math.PI;
+const DEVICES = [
+  {
+    name: 'wide', width: 830, height: 380, scale: 2, mobile: false, nameSize: 108, petals: 11, petalSize: [0.36, 0.5],
+    scene: { width: 1400, height: 640, unit: 1.2, seed: 375, cluster: 1, maxFlowers: 12000, swayAmp: 1, keepOut: { x: 0.66, y: 0.7 }, trunk: { x: 0.77, length: 0.36, width: 70, lean: 0.1, wobble: 0.05, jitter: 0.03 } },
+    limbs: [
+      { angle: -PI + 0.62, length: 188, width: 34, delay: 0, side: -1 },
+      { angle: -PI + 1.05, length: 160, width: 28, delay: 0.04, side: -1, dx: 3, dy: -8 },
+      { angle: -PI / 2 + 0.1, length: 132, width: 28, delay: 0, side: 1, dy: -2.8 },
+      { angle: -0.72, length: 140, width: 27, delay: 0.05, side: 1 },
+    ],
+  },
+  {
+    name: 'phone', width: 390, height: 320, scale: 2, mobile: true, nameSize: 63, petals: 7, petalSize: [0.36, 0.48],
+    scene: { width: 780, height: 640, unit: 1.2, seed: 200, cluster: 1, maxFlowers: 12000, swayAmp: 1, keepOut: { x: 0.68, y: 0.6 }, trunk: { x: 0.8, length: 0.4, width: 62, lean: 0.2, wobble: 0.04, jitter: 0.02 } },
+    limbs: [
+      { angle: -PI + 0.62, length: 152, width: 31, delay: 0, side: -1 },
+      { angle: -PI + 1.05, length: 136, width: 25, delay: 0.04, side: -1, dx: 3, dy: -8 },
+      { angle: -PI / 2 + 0.1, length: 104, width: 26, delay: 0, side: 1, dy: -2.8 },
+      { angle: -0.8, length: 73.6, width: 20, delay: 0.05, side: 1 },
+    ],
+  },
+];
+
 const profileCss = `
-.about { display: none; }
-.projects { margin-top: 3.6rem; }
-.projects li { margin-top: 2.1rem; }
-.notes, .contact { margin-top: 3.8rem; }
-.underground { padding-bottom: 3rem; }
-/* Inside a picture nothing can be clicked, so nothing may look like a link. The strip with the mail address is its own link. */
-.notes a { text-decoration: none; }
-
-@media (min-aspect-ratio: 23/25) {
-  .underground { font-size: 19px; }
-  .lead, .projects, .notes, .contact { max-width: 66%; }
-  .lead p { font-size: 30px; }
-  .projects h2, .contact h2 { font-size: 62px; }
-  .projects h3 { font-size: 32px; }
-  .contact .mail { font-size: 38px; }
-}
-
-html[data-layer]:not([data-layer="base"]),
-html[data-layer]:not([data-layer="base"]) body,
-html[data-layer]:not([data-layer="base"]) .hero,
-html[data-layer]:not([data-layer="base"]) .scene,
-html[data-layer]:not([data-layer="base"]) .underground { background: none !important; }
-
-html[data-layer="base"] #tree, html[data-layer="base"] #sway, html[data-layer="base"] #petals,
-html[data-layer="base"] .name, html[data-layer="base"] .roots > :not(.stones),
-html[data-layer="base"] .lead, html[data-layer="base"] .projects, html[data-layer="base"] .notes, html[data-layer="base"] .contact { visibility: hidden !important; }
-
-html[data-layer="text"] body *:not(.lead, .lead *, .projects, .projects *, .notes, .notes *, .contact, .contact *) { visibility: hidden !important; }
-html[data-layer="text"] :is(.lead, .projects, .notes, .contact), html[data-layer="text"] :is(.lead, .projects, .notes, .contact) * { visibility: visible !important; }
-
-html[data-layer="tree"] body *:not(#tree):not(#sway),
-html[data-layer="roots"] body *:not(.roots, .roots *),
-html[data-layer="roots"] .stones,
-html[data-layer="name"] body *:not(.name, .name *),
-html[data-layer="petals"] body *:not(#petals) { visibility: hidden !important; }
-html[data-layer="roots"] .roots, html[data-layer="roots"] .roots *:not(.stones) { visibility: visible !important; }
-html[data-layer="name"] .name, html[data-layer="name"] .name * { visibility: visible !important; }
-html[data-layer="petals"] #petals { visibility: visible !important; }
+html, body, .hero, .scene { background: none !important; }
+body { overflow: hidden; }
+.about, #ground { display: none !important; }
+.underground { position: absolute; visibility: hidden; }
+.hero { height: 100vh; min-height: 0; padding: 0 0 22px 2px; }
+.name { font-size: var(--name-size); line-height: 0.84; }
+html[data-layer="tree"] body *:not(#tree, #sway), html[data-layer="name"] body *:not(.name, .name *) { visibility: hidden !important; }
+html[data-layer="name"] :is(.name, .name *) { visibility: visible !important; }
 `;
-
-function shorten(text) {
-  const sentences = text.split(/(?<=[.?!])\s+/);
-  let kept = sentences[0];
-  for (const next of sentences.slice(1)) {
-    if (kept.length + next.length + 1 > MAX_TEXT) break;
-    kept += ` ${next}`;
-  }
-  return kept;
-}
-
-function rewrite(html) {
-  let page = html
-    .replace('</head>', '<link rel="stylesheet" href="/profile.css"></head>')
-    .replace(/<footer>[\s\S]*?<\/footer>/, '')
-    .replace(/<p>Or have a look at[\s\S]*?<\/p>/, '')
-    .replace(/(<h3 data-root>.*?<\/h3><p>)(.*?)(<\/p>)/g, (_, open, text, close) => open + shorten(text) + close);
-  for (const title of LEAVE_OUT) {
-    page = page.replace(new RegExp(`<p><strong>(?:(?!</p>)[\\s\\S])*?${title}(?:(?!</p>)[\\s\\S])*?</p>\\n?`), '');
-  }
-  return page;
-}
 
 const response = await fetch(`${ORIGIN}/en/`);
 if (!response.ok) throw new Error(`${ORIGIN}/en/ answered ${response.status}`);
-const page = rewrite(await response.text());
-if (!page.includes('class="name"')) throw new Error('The site no longer looks like expected: no name found.');
+const page = await response.text();
+
+// ---------- The README ----------
+
+const all = (html, pattern) => [...html.matchAll(pattern)].map((match) => match.slice(1));
+const one = (html, pattern) => {
+  const match = html.match(pattern);
+  if (!match) throw new Error(`The site no longer looks like expected: nothing matches ${pattern}`);
+  return match[1];
+};
+const paragraphs = (html) => all(html, /<p[^>]*>([\s\S]*?)<\/p>/g).map(([text]) => text.trim());
+
+function readme() {
+  const lead = paragraphs(one(page, /<section class="lead"[^>]*>([\s\S]*?)<\/section>/));
+  const projects = all(page, /<h3>(.*?)<\/h3><div><p>(.*?)<\/p>(?:<p class="meta">(.*?)<\/p>)?<\/div>/g);
+  const notes = all(one(page, /<div class="notes">([\s\S]*?)<\/div>/), /<h2[^>]*>(.*?)<\/h2>([\s\S]*?)<\/section>/g);
+  const mail = one(page, /href="mailto:([^"]+)"/);
+  if (!lead.length || !projects.length || !notes.length) throw new Error('The site no longer looks like expected: texts are missing.');
+  const image = (name) => `assets/${name}.svg`;
+  return `<a href="https://jevtic.dev">
+  <picture>
+${DEVICES.toReversed().flatMap(({ name }) => ['reduced', 'full'].flatMap((motion) => ['light', 'dark'].map((theme) => {
+    const media = [name === 'phone' && '(max-width: 600px)', motion === 'reduced' && '(prefers-reduced-motion: reduce)', `(prefers-color-scheme: ${theme})`].filter(Boolean).join(' and ');
+    return `    <source media="${media}" srcset="${image(`${name}-${theme}${motion === 'reduced' ? '-still' : ''}`)}">`;
+  }))).join('\n')}
+    <img src="${image('wide-dark')}" width="100%" alt="Leon Jevtić, beside a cherry tree in violet blue bloom">
+  </picture>
+</a>
+
+${lead.join('\n\n')}
+
+### Projects
+
+${projects.map(([title, text, meta]) => `**${title}**${meta ? ` · <sub>${meta}</sub>` : ''}<br>\n${text}`).join('\n\n')}
+
+${notes.map(([title, body]) => `### ${title}\n\n${paragraphs(body).map((text) => text.replace(/<\/strong> /, '</strong><br>\n')).join('\n\n')}`).join('\n\n')}
+
+### Write to me
+
+[${mail}](mailto:${mail}) · [jevtic.dev](https://jevtic.dev)
+`;
+}
+const text = readme();
 
 // The page names its asset folder by a hash of everything in it, so this covers text, code, styles and fonts.
-const source = createHash('sha256').update(page).digest('hex');
+const source = createHash('sha256').update(page).update(readFileSync(fileURLToPath(import.meta.url), 'utf8').replaceAll('\r\n', '\n')).digest('hex');
 const sourceFile = join(ASSETS, 'source.sha');
 if (!FORCE && existsSync(sourceFile) && readFileSync(sourceFile, 'utf8').trim() === source) {
   console.log('The site has not changed, nothing to do.');
   process.exit(0);
 }
 
+// ---------- Recording ----------
+
+let recording;
+const sceneOf = ({ scene, limbs }) => `Object.assign(SCENES.land, ${JSON.stringify(scene)}, { limbs: () => (${JSON.stringify(limbs)}) });`;
+const replaced = (code, pattern, by) => {
+  if (!pattern.test(code)) throw new Error(`The code of the site no longer looks like expected: nothing matches ${pattern}`);
+  return code.replace(pattern, by);
+};
 const proxy = createServer(async (req, res) => {
   const path = req.url.split('?')[0];
+  const { device, theme } = recording;
   if (path === '/en/') {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(page);
-    return;
-  }
-  if (path === '/profile.css') {
-    res.writeHead(200, { 'Content-Type': 'text/css' }).end(profileCss);
+    const style = `<style>:root { --name-size: ${device.nameSize}px; }${profileCss}</style></head>`;
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(page.replace('</head>', style));
     return;
   }
   const upstream = await fetch(ORIGIN + path);
-  res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/octet-stream' });
-  res.end(Buffer.from(await upstream.arrayBuffer()));
+  let body = Buffer.from(await upstream.arrayBuffer());
+  if (path.endsWith('/sakura/tree.js')) body = `${body}\n${sceneOf(device)}`;
+  if (path.endsWith('/sakura/sprites.js')) {
+    body = replaced(String(body), new RegExp(`(${theme}: \\{[^}]*?wood: )\\[[^\\]]*\\]`), `$1${JSON.stringify(THEMES[theme].wood)}`);
+  }
+  res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
+  res.end(body);
 }).listen(PORT, '127.0.0.1');
 
 process.env.CHROME ??= join('/ms-playwright', readdirSync('/ms-playwright').find((d) => d.startsWith('chromium-')), 'chrome-linux/chrome');
 const { launch, sleep } = await import('./cdp.mjs');
 const browser = await launch({ port: 9347, flags: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
 
-async function record(device) {
+async function record(device, theme) {
+  recording = { device, theme };
   const { width, height, scale, mobile } = device;
+  await browser.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme }],
+  });
   await browser.size(width, height, scale, mobile);
-  const background = (color) => browser.send('Emulation.setDefaultBackgroundColorOverride', { color });
-  await background({ r: 0, g: 0, b: 0, a: 0 });
+  await browser.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
   await browser.go('about:blank');
   await browser.go(`http://127.0.0.1:${PORT}/en/#debug`);
   await browser.waitGrown(240000);
-  await sleep(3000);
-  await browser.js(`document.documentElement.style.scrollBehavior = 'auto'; scrollTo(0, 0)`);
-
-  const m = await browser.js(`(() => {
-    const top = (s) => document.querySelector(s).getBoundingClientRect().top + scrollY;
-    const box = document.querySelector('.name').getBoundingClientRect();
-    return { ground: top('.underground'), contact: top('.contact'), page: document.documentElement.scrollHeight, name: { x: box.left, w: box.width } };
-  })()`);
-  const cut = Math.round(m.contact - 34);
-  const take = async (format, y, h, quality) => (await browser.send('Page.captureScreenshot', {
-    format, quality, captureBeyondViewport: true, clip: { x: 0, y, width, height: h, scale: 1 },
-  })).data;
-  const layer = async (name) => {
-    await browser.js(name ? `document.documentElement.dataset.layer = ${JSON.stringify(name)}` : `delete document.documentElement.dataset.layer`);
-    await sleep(400);
+  await sleep(1200);
+  const take = async (layer, quality) => {
+    await browser.js(`document.documentElement.dataset.layer = ${JSON.stringify(layer)}`);
+    await sleep(300);
+    return (await browser.send('Page.captureScreenshot', { format: 'webp', quality, clip: { x: 0, y: 0, width, height, scale: 1 } })).data;
   };
+  const tree = await take('tree', 88);
+  const name = await take('name', 92);
 
-  await layer(null);
-  await background({ r: 3, g: 4, b: 10, a: 1 });
-  const full = await take('jpeg', 0, cut, 86);
-  const contact = await take('jpeg', cut, m.page - cut, 88);
-  await layer('base');
-  const base = await take('webp', 0, cut, 88);
-  await background({ r: 0, g: 0, b: 0, a: 0 });
-  await layer('tree');
-  const tree = await take('webp', 0, Math.round(m.ground + 2), 86);
-  await layer('roots');
-  const roots = await take('webp', 0, cut, 84);
-  // Its own layer, because on the site the text lies above the roots. Only below ground, so less has to be redrawn.
-  const soilTop = Math.round(m.ground);
-  await layer('text');
-  const text = await take('webp', soilTop, cut - soilTop, 90);
-  await layer('name');
-  const name = await take('webp', 0, Math.round(m.ground), 92);
-  await layer('petals');
-  const fallen = await take('webp', 0, Math.round(m.ground + 2), 86);
-  await layer(null);
-
-  // Where petals can rest on the letters and where the trunk stands, read from the layers themselves.
+  // Where the trunk stands, read from the layer itself.
   const scan = await browser.js(`(async () => {
     const load = async (b64) => { const img = new Image(); img.src = 'data:image/webp;base64,' + b64; await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0); return x; };
-    const n = await load(${JSON.stringify(name)});
-    const rests = [];
-    for (let i = 0; i < 14; i++) {
-      const px = Math.round((${m.name.x} + ${m.name.w} * (i + 0.5) / 14) * ${scale});
-      const col = n.getImageData(px, 0, 1, n.canvas.height).data;
-      for (let y = 0; y < n.canvas.height; y++) if (col[y * 4 + 3] > 150) { rests.push([px, y]); break; }
-    }
     const t = await load(${JSON.stringify(tree)});
-    const row = Math.round(${m.ground} * ${scale}) - 8;
+    const row = t.canvas.height - 8;
     const line = t.getImageData(0, row, t.canvas.width, 1).data;
     let best = [0, 0], start = -1;
     for (let x = 0; x <= t.canvas.width; x++) {
@@ -177,26 +175,17 @@ async function record(device) {
       if (on && start < 0) start = x;
       if (!on && start >= 0) { if (x - start > best[1] - best[0]) best = [start, x]; start = -1; }
     }
-    return { rests, trunk: [(best[0] + best[1]) / 2, row], trunkWidth: best[1] - best[0], treeSize: [t.canvas.width, t.canvas.height] };
+    return { trunk: [(best[0] + best[1]) / 2, row], trunkWidth: best[1] - best[0] };
   })()`);
-  if (scan.rests.length < 3 || scan.trunkWidth < 20) throw new Error(`${device.name}: layers look wrong: ${JSON.stringify(scan)}`);
-
-  return {
-    ...scan, full, contact, base, tree, roots, text, name, fallen,
-    W: Math.round(width * scale), H: Math.round(cut * scale), ground: Math.round(m.ground * scale),
-    textY: Math.round(soilTop * scale), textH: Math.round((cut - soilTop) * scale),
-    stripH: Math.round((m.page - cut) * scale),
-  };
+  if (scan.trunkWidth < 20) throw new Error(`${device.name} ${theme}: layers look wrong: ${JSON.stringify(scan)}`);
+  return { ...scan, tree, name, ...THEMES[theme], W: width * scale, H: height * scale };
 }
 
 // ---------- Putting it back together ----------
 
-const ALT = 'Leon Jevtić. A cherry tree in bloom at night, with roots in the soil that lead to my introduction and my projects.';
 const PETAL = 'M0 0C13.5-8.36 14.7-31.16 3-37.24Q0-31.92-3-37.24C-14.7-31.16-13.5-8.36 0 0Z';
 const TREE_DONE = 4.2;
-const ROOTS_DONE = 6.6;
 const webp = (b64) => `data:image/webp;base64,${b64}`;
-const jpeg = (b64) => `data:image/jpeg;base64,${b64}`;
 
 function randomFrom(seed) {
   let a = seed;
@@ -206,144 +195,114 @@ function randomFrom(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  return { uniform: (min, max) => min + (max - min) * next(), pick: (list) => list[Math.floor(next() * list.length)] };
+  return { uniform: (min, max) => min + (max - min) * next() };
 }
 
-function petals(art, count, sizes, xs) {
+// Every petal falls at an even speed and swings like a pendulum meanwhile: two simple movements, one inside the
+// other. A single path with stops on the way would make it slow down and turn at each of them.
+function petals({ W, H, trunk }, count, sizes) {
   const rng = randomFrom(11);
-  // Only on the low letters of the first line. A petal on the L or next to the ć would read as an accent in the name.
-  const top = art.rests[0][1];
-  const rests = art.rests.filter((r) => r[1] > top + 30 && r[1] < top + 95).slice(0, 5);
   const css = [];
   const groups = [];
-  for (let i = 0; i < count + rests.length; i++) {
-    const rest = i >= count ? rests[i - count] : null;
-    const x0 = rest ? rest[0] + rng.uniform(40, 150) : rng.uniform(...xs);
-    const y0 = rng.uniform(0.14, 0.46) * art.ground;
-    const x1 = rest ? rest[0] : x0 + rng.uniform(-170, 70);
-    const y1 = rest ? rest[1] - 3 : art.ground - rng.uniform(0, 8);
-    const sway = rng.uniform(14, 34);
-    const waves = rng.pick([1, 2]);
-    const fall = (y1 - y0) / rng.uniform(46, 64);
-    const size = rng.uniform(...sizes).toFixed(2);
-    const alpha = rng.uniform(0.82, 1).toFixed(2);
-    const duration = rest ? fall / 0.6 : fall;
-    const delay = rest ? TREE_DONE + rng.uniform(0, 16) : TREE_DONE - 1 + rng.uniform(0, duration);
-    const stops = rest ? [0, 5, 20, 40, 60] : [0, 6, 25, 50, 75, 94, 100];
-    const span = rest ? 60 : 100;
-    const steps = stops.map((percent) => {
-      const t = percent / span;
-      const swing = rest && percent === span ? 0 : sway * Math.sin(t * waves * Math.PI * 2);
-      const seen = percent === 0 || (!rest && percent === 100) ? 0 : alpha;
-      return `${percent}%{transform:translate(${(x0 + (x1 - x0) * t + swing).toFixed(1)}px,${(y0 + (y1 - y0) * t).toFixed(1)}px);opacity:${seen}}`;
-    });
-    if (rest) {
-      const at = `translate(${x1.toFixed(1)}px,${y1.toFixed(1)}px)`;
-      steps.push(`92%{transform:${at};opacity:${alpha}}100%{transform:${at};opacity:0}`);
-    }
-    css.push(`@keyframes f${i}{${steps.join('')}}`);
-    let inner;
-    if (rest) {
-      const turns = [0, 12, 24, 36, 48].map((percent, k) => `${percent}%{transform:rotate(${k % 2 ? 58 : -38}deg) scale(${k % 2 ? 0.42 : 1},1)}`);
-      css.push(`@keyframes r${i}{${turns.join('')}60%,100%{transform:rotate(90deg) scale(.5,1)}}`);
-      inner = `animation:r${i} ${duration.toFixed(1)}s ease-in-out ${delay.toFixed(1)}s infinite both`;
-    } else {
-      const tumble = rng.uniform(2.2, 4.2);
-      inner = `animation:t ${tumble.toFixed(1)}s ease-in-out ${(-rng.uniform(0, tumble)).toFixed(1)}s infinite alternate`;
-    }
-    groups.push(`<g class="f" style="animation:f${i} ${duration.toFixed(1)}s linear ${delay.toFixed(1)}s infinite both"><g style="${inner}"><use href="#p" transform="scale(${size}) translate(0 19)"/></g></g>`);
+  for (let i = 0; i < count; i++) {
+    const x = trunk[0] + rng.uniform(-0.4, 0.17) * W;
+    const y = rng.uniform(0.22, 0.46) * H;
+    const end = H - rng.uniform(8, 16);
+    const fall = (end - y) / rng.uniform(72, 96);
+    const beat = rng.uniform(1.6, 2.6);
+    const at = (left, top) => `transform:translate(${left.toFixed(1)}px,${top.toFixed(1)}px)`;
+    css.push(`@keyframes f${i}{0%{${at(x, y)};opacity:0}10%,88%{opacity:1}100%{${at(x - rng.uniform(20, 150), end)};opacity:0}}`);
+    const swing = `--w:${rng.uniform(14, 26).toFixed(0)}px;animation:t ${beat.toFixed(1)}s cubic-bezier(.37,0,.63,1) ${(-rng.uniform(0, beat)).toFixed(1)}s infinite alternate`;
+    const start = TREE_DONE + rng.uniform(-1, fall);
+    groups.push(`<g class="f" style="animation:f${i} ${fall.toFixed(1)}s linear ${start.toFixed(1)}s infinite both"><g style="${swing}"><use href="#p" transform="scale(${rng.uniform(...sizes).toFixed(2)}) translate(0 19)"/></g></g>`);
   }
   return { css: css.join(''), groups: groups.join('') };
 }
 
-function animatedSvg(art, count, sizes, xs, wipeRoots) {
-  const { W, H, ground } = art;
-  const [tx, ty] = art.trunk;
-  const [treeW, treeH] = art.treeSize;
-  const reach = Math.round(Math.hypot(Math.max(tx, W - tx), ty) * 1.3);
-  const { css, groups } = petals(art, count, sizes, xs);
-  const rootsLayer = wipeRoots
-    ? `<g class="once" style="animation-duration:${ROOTS_DONE}s" mask="url(#mr)"><use href="#imgRoots"/></g><g class="after" style="animation-delay:${ROOTS_DONE}s"><use href="#imgRoots"/></g>`
-    : '<g class="rootsIn"><use href="#imgRoots"/></g>';
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${ALT}">
+// A calm line for the tree to stand on, with a few petals that have already fallen.
+function ground({ W, H, trunk, ground: color }) {
+  const rng = randomFrom(5);
+  const y = H - 5;
+  const fallen = Array.from({ length: Math.round(W / 105) }, () => {
+    const x = trunk[0] + rng.uniform(-1, 1) * rng.uniform(0.05, 0.6) * W;
+    return x > 20 && x < W - 20 ? `<use href="#p" transform="translate(${x.toFixed(0)} ${y - 4}) rotate(${rng.uniform(72, 108).toFixed(0)}) scale(.2 ${rng.uniform(0.3, 0.42).toFixed(2)})"/>` : '';
+  }).join('');
+  return { line: `<path d="M4 ${y}H${W - 4}" stroke="${color}" stroke-width="5" stroke-linecap="round"/>`, fallen };
+}
+
+const svg = ({ W, H }, body) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Leon Jevtić, beside a cherry tree in violet blue bloom">
 <title>Leon Jevtić</title>
-<style>
+${body}
+</svg>
+`;
+const petalDef = (art) => `<path id="p" fill="${art.petal}" d="${PETAL}"/>`;
+
+function stillSvg(art) {
+  const { line, fallen } = ground(art);
+  const { W, H } = art;
+  return svg(art, `<defs>${petalDef(art)}</defs>
+${line}<image width="${W}" height="${H}" href="${webp(art.tree)}"/>${fallen}<image width="${W}" height="${H}" href="${webp(art.name)}"/>`);
+}
+
+function animatedSvg(art, count, sizes) {
+  const { W, H } = art;
+  const [tx, ty] = art.trunk;
+  const reach = Math.round(Math.hypot(Math.max(tx, W - tx), ty) * 1.25);
+  const { line, fallen } = ground(art);
+  const { css, groups } = petals(art, count, sizes);
+  return svg(art, `<style>
 .grow{transform-origin:${tx}px ${ty}px;animation:grow ${TREE_DONE - 0.3}s cubic-bezier(.3,.55,.35,1) .1s both}
-@keyframes grow{from{transform:scale(.02)}to{transform:scale(1)}}
-.wipe{animation:wipe 3.8s cubic-bezier(.35,.2,.45,1) 2.5s both}
-@keyframes wipe{from{transform:translateY(${ground}px)}to{transform:translateY(${H + 500}px)}}
-.once{opacity:0;animation:once steps(1,end) both}
+@keyframes grow{from{transform:scale(0)}to{transform:scale(1)}}
+.once{opacity:0;animation:once ${TREE_DONE}s steps(1,end) both}
 @keyframes once{0%{opacity:1}100%{opacity:0}}
-.after{animation:after .01s linear both}
+.after{animation:after .01s linear ${TREE_DONE}s both}
 @keyframes after{from{opacity:0}to{opacity:1}}
-.rootsIn{animation:fade 1.6s ease-out 1.8s both}
-.sway{transform-origin:${tx}px ${ty}px;animation:sway 11s ease-in-out ${TREE_DONE}s infinite}
-@keyframes sway{0%,100%{transform:skewX(0)}25%{transform:skewX(.42deg)}75%{transform:skewX(-.32deg)}}
-.name{animation:rise 1.5s cubic-bezier(.2,.7,.3,1) 1.3s both}
-@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
-.land{animation:fade 5s ease-in 5s both}
+.name{animation:rise 1.1s cubic-bezier(.22,1,.36,1) .5s both}
+@keyframes rise{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
+.land{animation:fade 4s ease-out 4s both}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 .f{opacity:0}
-@keyframes t{from{transform:rotate(-38deg) scale(1,1)}to{transform:rotate(58deg) scale(.42,1)}}
+@keyframes t{from{transform:translateX(calc(var(--w)*-1)) rotate(-38deg)}to{transform:translateX(var(--w)) rotate(52deg)}}
 ${css}
 </style>
 <defs>
-<clipPath id="c"><path d="M0 12a12 12 0 0 1 12-12H${W - 12}a12 12 0 0 1 12 12V${H}H0Z"/></clipPath>
 <radialGradient id="s"><stop offset=".8" stop-color="#fff"/><stop offset="1" stop-color="#000"/></radialGradient>
-<linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="${(1 - 420 / (H + 500)).toFixed(4)}" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
-<mask id="mg" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${treeH}"><rect width="${W}" height="${treeH}" fill="#000"/><circle class="grow" cx="${tx}" cy="${ty}" r="${reach}" fill="url(#s)"/></mask>
-<mask id="mr" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}"><rect width="${W}" height="${H}" fill="#000"/><rect class="wipe" y="${-(H + 500)}" width="${W}" height="${H + 500}" fill="url(#w)"/></mask>
-<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="-38"><stop offset="0" stop-color="#ee4680"/><stop offset=".36" stop-color="#ffcee0"/><stop offset="1" stop-color="#fff0f6"/></linearGradient>
-<path id="p" fill="url(#g)" d="${PETAL}"/>
-<image id="imgTree" width="${treeW}" height="${treeH}" href="${webp(art.tree)}"/>
-<image id="imgRoots" width="${W}" height="${H}" href="${webp(art.roots)}"/>
+<mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}"><rect width="${W}" height="${H}" fill="#000"/><circle class="grow" cx="${tx}" cy="${ty}" r="${reach}" fill="url(#s)"/></mask>
+${petalDef(art)}
+<image id="i" width="${W}" height="${H}" href="${webp(art.tree)}"/>
 </defs>
-<g clip-path="url(#c)">
-<image width="${W}" height="${H}" href="${webp(art.base)}"/>
-${rootsLayer}
-<image y="${art.textY}" width="${W}" height="${art.textH}" href="${webp(art.text)}"/>
-<g class="once" style="animation-duration:${TREE_DONE}s" mask="url(#mg)"><use href="#imgTree"/></g>
-<g class="after" style="animation-delay:${TREE_DONE}s"><g class="sway"><use href="#imgTree"/></g></g>
-<image class="name" width="${W}" height="${ground}" href="${webp(art.name)}"/>
-<image class="land" width="${treeW}" height="${treeH}" href="${webp(art.fallen)}"/>
+${line}<g class="once" mask="url(#m)"><use href="#i"/></g><g class="after"><use href="#i"/></g><g class="land">${fallen}</g>
 ${groups}
-</g>
-</svg>
-`;
+<image class="name" width="${W}" height="${H}" href="${webp(art.name)}"/>`);
 }
-
-// The strip with the mail address is a link of its own, so it only rounds its lower corners.
-const contactSvg = ({ W, stripH, contact }) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${stripH}" width="${W}" height="${stripH}" role="img" aria-label="Write to me: leon@jevtic.dev">
-<title>Write to me: leon@jevtic.dev</title>
-<clipPath id="c"><path d="M0 0H${W}V${stripH - 12}a12 12 0 0 1-12 12H12a12 12 0 0 1-12-12Z"/></clipPath>
-<image clip-path="url(#c)" width="${W}" height="${stripH}" href="${jpeg(contact)}"/>
-</svg>
-`;
 
 // ---------- Writing, only once everything has worked ----------
 
 const work = mkdtempSync(join(tmpdir(), 'profile-'));
-const write = (name, content) => writeFileSync(join(work, name), content);
-const wide = await record({ name: 'wide', width: 1000, height: 540, scale: 1.66, mobile: false });
-write('wide.svg', animatedSvg(wide, 14, [0.36, 0.56], [30, 1480], true));
-write('wide.jpg', Buffer.from(wide.full, 'base64'));
-write('contact-wide.svg', contactSvg(wide));
-const phone = await record({ name: 'phone', width: 390, height: 760, scale: 2, mobile: true });
-write('phone.svg', animatedSvg(phone, 10, [0.42, 0.62], [30, 700], false));
-write('phone.jpg', Buffer.from(phone.full, 'base64'));
-write('contact-phone.svg', contactSvg(phone));
-write('source.sha', `${source}\n`);
-browser.close();
-proxy.close();
-
-mkdirSync(ASSETS, { recursive: true });
-for (const file of readdirSync(work)) {
-  if (file !== 'source.sha' && statSync(join(work, file)).size < 5000) throw new Error(`${file} is suspiciously small`);
+try {
+  for (const device of DEVICES) {
+    for (const theme of Object.keys(THEMES)) {
+      const art = await record(device, theme);
+      writeFileSync(join(work, `${device.name}-${theme}.svg`), animatedSvg(art, device.petals, device.petalSize));
+      writeFileSync(join(work, `${device.name}-${theme}-still.svg`), stillSvg(art));
+    }
+  }
+} finally {
+  browser.close();
+  proxy.close();
 }
-for (const file of readdirSync(work)) {
+
+const files = readdirSync(work);
+for (const file of files) {
+  if (statSync(join(work, file)).size < 5000) throw new Error(`${file} is suspiciously small`);
+}
+mkdirSync(ASSETS, { recursive: true });
+for (const file of files) {
   copyFileSync(join(work, file), join(ASSETS, file));
   console.log(file, Math.round(statSync(join(work, file)).size / 1024), 'KB');
 }
+writeFileSync(join(ROOT, 'README.md'), text);
+writeFileSync(sourceFile, `${source}\n`);
 rmSync(work, { recursive: true, force: true });
 await sleep(800);
 process.exit(0);
