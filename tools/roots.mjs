@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// The main root stops this far above the lower edge, and nothing branches off from its last, thinning part.
+// The main root stops this far above the lower edge.
 const MAIN_END = 14;
+// The end of a root that was cut thins out over this length, without bark.
 const TAPER = 60;
 const BLOOM = 'M0 0C10-6 13-20 3-27Q0-23-3-27C-13-20-10-6 0 0Z';
 
@@ -60,7 +61,8 @@ export function planFor(sakura, { width, depth, trunk, anchors, textRight, room,
     // One that would leave the pictures ends where the room does, a thin one is left out.
     return kind === 'fine' ? -1 : Math.max(1, outside - 1);
   };
-  const branching = (root) => (root.kind === 'main' ? root.points.findIndex((p) => p.y > depth - MAIN_END - TAPER) : endOf(root));
+  // Nothing branches off from the very tip of the main root.
+  const branching = (root) => (root.kind === 'main' ? root.points.findIndex((p) => p.y > depth - MAIN_END - Math.min(TAPER, depth / 10)) : endOf(root));
 
   const roots = plan.roots.filter((root) => endOf(root) > 0).map((root) => {
     const end = endOf(root);
