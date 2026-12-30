@@ -1,4 +1,4 @@
-<a href="https://jevtic.dev">
+<p><a href="https://jevtic.dev">
   <picture>
     <source media="(max-width: 600px) and (prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="assets/phone-light-still.svg">
     <source media="(max-width: 600px) and (prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/phone-dark-still.svg">
@@ -10,7 +10,7 @@
     <source media="(prefers-color-scheme: dark)" srcset="assets/wide-dark.svg">
     <img src="assets/wide-dark.svg" width="100%" alt="Leon Jevtić, beside a cherry tree in violet blue bloom">
   </picture>
-</a>
+</a></p>
 
 I&#39;m Leon Jevtić, in my final year of the IT department at HTL Salzburg. I like building software for the things that get in the way every day: forms nobody wants to print, bookkeeping, settling up after a holiday.
 
@@ -18,20 +18,25 @@ Right now I&#39;m working on my diploma thesis.
 
 ### Projects
 
-**liquidstack** · <sub>Since 2026, with Go and PostgreSQL</sub><br>
-Bookkeeping for sole proprietors in Austria, as a web platform and an Android app: scan receipts, track income and expenses, handle VAT. My diploma thesis, in a team of four. My part is requirements, the database, validation, and receipts that can no longer be changed afterwards.
+**liquidstack**<br>
+Bookkeeping for sole proprietors in Austria, as a web platform and an Android app: scan receipts, track income and expenses, handle VAT. My diploma thesis, in a team of four. My part is requirements, the database, validation, and receipts that can no longer be changed afterwards.<br>
+<sub>Since 2026, with Go and PostgreSQL</sub>
 
-**HTL App** · <sub>2026, with Python, FastAPI, React, and PostgreSQL</sub><br>
-The school uploads a PDF form, students fill it in online and sign it with a code sent by email. With Microsoft login and in eleven languages.
+**HTL App**<br>
+The school uploads a PDF form, students fill it in online and sign it with a code sent by email. With Microsoft login and in eleven languages.<br>
+<sub>2026, with Python, FastAPI, React, and PostgreSQL</sub>
 
-**TripApp** · <sub>2026, with Flutter, Firebase, and Google Maps</sub><br>
-Records rides by GPS, with speed, distance, and a history on the map. An app for me and my friends.
+**TripApp**<br>
+Records rides by GPS, with speed, distance, and a history on the map. An app for me and my friends.<br>
+<sub>2026, with Flutter, Firebase, and Google Maps</sub>
 
-**Rechnungsverwalter** · <sub>2026, with Next.js, React, and SQLite</sub><br>
-Shared travel costs: who paid for what, and who owes whom how much? With trips, expenses, and settlements, in German and English.
+**Rechnungsverwalter**<br>
+Shared travel costs: who paid for what, and who owes whom how much? With trips, expenses, and settlements, in German and English.<br>
+<sub>2026, with Next.js, React, and SQLite</sub>
 
-**Rechenzentrum-Leitstelle** · <sub>2026, with Python, FastAPI, PostgreSQL, and Ollama</sub><br>
-Monitors a simulated network of servers and switches: reports outages, shows which devices are cut off, and finds the fastest route. A console answers questions through a local language model.
+**Rechenzentrum-Leitstelle**<br>
+Monitors a simulated network of servers and switches: reports outages, shows which devices are cut off, and finds the fastest route. A console answers questions through a local language model.<br>
+<sub>2026, with Python, FastAPI, PostgreSQL, and Ollama</sub>
 
 ### What I work with
 
