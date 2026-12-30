@@ -139,7 +139,15 @@ const proxy = createServer(async (req, res) => {
   res.end(body);
 }).listen(PORT, '127.0.0.1');
 
-process.env.CHROME ??= join('/ms-playwright', readdirSync('/ms-playwright').find((d) => d.startsWith('chromium-')), 'chrome-linux/chrome');
+// The folder inside the container is called chrome-linux or chrome-linux64, depending on the version.
+function findChrome() {
+  const base = '/ms-playwright';
+  const builds = readdirSync(base).filter((dir) => dir.startsWith('chromium-'));
+  const found = builds.flatMap((dir) => ['chrome-linux64', 'chrome-linux'].map((sub) => join(base, dir, sub, 'chrome'))).find(existsSync);
+  if (!found) throw new Error(`No Chrome in ${base}, only: ${readdirSync(base).join(', ')}`);
+  return found;
+}
+process.env.CHROME ??= findChrome();
 const { launch, sleep } = await import('./cdp.mjs');
 const browser = await launch({ port: 9347, flags: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 
