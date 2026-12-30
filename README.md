@@ -40,7 +40,7 @@ Python with FastAPI, Go, TypeScript with React and Next.js, Flutter, PostgreSQL,
 ### Also
 
 <strong>Cloudflight Coding Contest</strong><br>
-A programming contest, in the school category with Python. In October 2026 also in Data/AI: 2nd place out of 382 teams as a team of three, with a neural network we trained during the contest. <a href="https://github.com/LeonJevtic/42nd-data-ai-ccc-2nd-place">Our archive on GitHub</a>
+A programming contest, in the school category with Python.
 
 ### Write to me
 
