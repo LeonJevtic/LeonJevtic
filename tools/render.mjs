@@ -80,7 +80,7 @@ function readme() {
   const mail = one(page, /href="mailto:([^"]+)"/);
   if (!lead.length || !projects.length || !notes.length) throw new Error('The site no longer looks like expected: texts are missing.');
   const image = (name) => `assets/${name}.svg`;
-  return `<a href="https://jevtic.dev">
+  return `<p><a href="https://jevtic.dev">
   <picture>
 ${DEVICES.toReversed().flatMap(({ name }) => ['reduced', 'full'].flatMap((motion) => ['light', 'dark'].map((theme) => {
     const media = [name === 'phone' && '(max-width: 600px)', motion === 'reduced' && '(prefers-reduced-motion: reduce)', `(prefers-color-scheme: ${theme})`].filter(Boolean).join(' and ');
@@ -88,13 +88,13 @@ ${DEVICES.toReversed().flatMap(({ name }) => ['reduced', 'full'].flatMap((motion
   }))).join('\n')}
     <img src="${image('wide-dark')}" width="100%" alt="Leon Jevtić, beside a cherry tree in violet blue bloom">
   </picture>
-</a>
+</a></p>
 
 ${lead.join('\n\n')}
 
 ### Projects
 
-${projects.map(([title, text, meta]) => `**${title}**${meta ? ` · <sub>${meta}</sub>` : ''}<br>\n${text}`).join('\n\n')}
+${projects.map(([title, text, meta]) => `**${title}**<br>\n${text}${meta ? `<br>\n<sub>${meta}</sub>` : ''}`).join('\n\n')}
 
 ${notes.map(([title, body]) => `### ${title}\n\n${paragraphs(body).map((text) => text.replace(/<\/strong> /, '</strong><br>\n')).join('\n\n')}`).join('\n\n')}
 
